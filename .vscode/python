@@ -1,0 +1,560 @@
+import random
+from enum import Enum
+from typing import List, Optional
+
+class Suit(Enum):
+    """Palos de la baraja"""
+    HEARTS = "♥"
+    DIAMONDS = "♦"
+    CLUBS = "♣"
+    SPADES = "♠"
+
+class Card:
+    """Representa una carta del juego"""
+    def __init__(self, value: int):
+        if not 1 <= value <= 10:
+            raise ValueError("El valor debe estar entre 1 y 10")
+        self.value = value
+    
+    def __str__(self):
+        names = {1: "A", 10: "10"}
+        return names.get(self.value, str(self.value))
+    
+    def __repr__(self):
+        return f"Card({self.value})"
+
+class Deck:
+    """Representa una baraja de cartas"""
+    def __init__(self, num_decks: int = 1):
+        self.num_decks = num_decks
+        self.cards: List[Card] = []
+        self.reset()
+    
+    def reset(self):
+        """Reinicia la baraja con nuevas cartas"""
+        self.cards = []
+        for _ in range(self.num_decks):
+            for value in range(1, 11):
+                self.cards.append(Card(value))
+        random.shuffle(self.cards)
+    
+    def deal_card(self) -> Card:
+        """Reparte una carta"""
+        if len(self.cards) < 10:
+            self.reset()
+        return self.cards.pop()
+    
+    def cards_remaining(self) -> int:
+        """Retorna el número de cartas restantes"""
+        return len(self.cards)
+
+class Hand:
+    """Representa una mano de cartas"""
+    def __init__(self):
+        self.cards: List[Card] = []
+        self.bet: int = 0
+        self.status: str = "active"  # active, stand, bust, blackjack, surrender
+    
+    def add_card(self, card: Card):
+        """Añade una carta a la mano"""
+        self.cards.append(card)
+    
+    def get_value(self) -> int:
+        """Calcula el valor de la mano"""
+        value = sum(card.value for card in self.cards)
+        # Ajuste para Ases (valor 1 o 11)
+        num_aces = sum(1 for card in self.cards if card.value == 1)
+        
+        # Si podemos contar un As como 11 sin pasarnos, lo hacemos
+        if num_aces > 0 and value + 10 <= 21:
+            value += 10
+        
+        return value
+    
+    def is_blackjack(self) -> bool:
+        """Verifica si es blackjack (21 con 2 cartas)"""
+        return len(self.cards) == 2 and self.get_value() == 21
+    
+    def is_bust(self) -> bool:
+        """Verifica si se pasó de 21"""
+        return self.get_value() > 21
+    
+    def can_split(self) -> bool:
+        """Verifica si se puede dividir la mano"""
+        return (len(self.cards) == 2 and 
+                self.cards[0].value == self.cards[1].value)
+    
+    def display(self, show_all: bool = True) -> str:
+        """Muestra las cartas de la mano"""
+        if not self.cards:
+            return "Mano vacía"
+        
+        cards_str = " ".join([f"[{card}]" for card in self.cards])
+        value = self.get_value() if show_all else "?"
+        return f"{cards_str} = {value}"
+    
+    def __str__(self):
+        return self.display()
+
+class Player:
+    """Representa un jugador"""
+    def __init__(self, name: str, initial_money: int = 1000):
+        self.name = name
+        self.money = initial_money
+        self.hands: List[Hand] = []
+        self.current_hand_index = 0
+    
+    def place_bet(self, amount: int) -> bool:
+        """Realiza una apuesta"""
+        if amount > self.money or amount <= 0:
+            return False
+        
+        self.hands = [Hand()]
+        self.hands[0].bet = amount
+        self.money -= amount
+        self.current_hand_index = 0
+        return True
+    
+    def get_current_hand(self) -> Optional[Hand]:
+        """Obtiene la mano actual"""
+        if 0 <= self.current_hand_index < len(self.hands):
+            return self.hands[self.current_hand_index]
+        return None
+    
+    def add_card_to_current_hand(self, card: Card):
+        """Añade una carta a la mano actual"""
+        hand = self.get_current_hand()
+        if hand:
+            hand.add_card(card)
+    
+    def double_down(self, card: Card) -> bool:
+        """Dobla la apuesta y recibe una carta más"""
+        hand = self.get_current_hand()
+        if not hand or len(hand.cards) != 2 or hand.bet > self.money:
+            return False
+        
+        self.money -= hand.bet
+        hand.bet *= 2
+        hand.add_card(card)
+        return True
+    
+    def split_hand(self, card1: Card, card2: Card) -> bool:
+        """Divide la mano en dos"""
+        hand = self.get_current_hand()
+        if not hand or not hand.can_split() or hand.bet > self.money:
+            return False
+        
+        # Crear segunda mano
+        new_hand = Hand()
+        new_hand.bet = hand.bet
+        new_hand.add_card(hand.cards[1])
+        new_hand.add_card(card2)
+        
+        # Modificar mano actual
+        hand.cards = [hand.cards[0]]
+        hand.add_card(card1)
+        
+        self.hands.append(new_hand)
+        self.money -= hand.bet
+        return True
+    
+    def surrender(self) -> bool:
+        """Se rinde y recupera la mitad de la apuesta"""
+        hand = self.get_current_hand()
+        if not hand or len(hand.cards) != 2:
+            return False
+        
+        refund = hand.bet // 2
+        self.money += refund
+        hand.status = "surrender"
+        return True
+    
+    def stand(self):
+        """Se planta"""
+        hand = self.get_current_hand()
+        if hand:
+            hand.status = "stand"
+    
+    def has_money(self) -> bool:
+        """Verifica si el jugador tiene dinero"""
+        return self.money > 0
+    
+    def next_hand(self) -> bool:
+        """Pasa a la siguiente mano"""
+        self.current_hand_index += 1
+        return self.current_hand_index < len(self.hands)
+
+class Dealer(Player):
+    """Representa al crupier"""
+    def __init__(self):
+        super().__init__("Crupier", float('inf'))
+    
+    def display_hand(self, show_hole: bool = False) -> str:
+        """Muestra las cartas del crupier"""
+        hand = self.hands[0]
+        
+        if not hand.cards:
+            return "Mano vacía"
+        
+        if not show_hole and len(hand.cards) > 1:
+            # Mostrar primera carta y ocultar segunda
+            return f"[{hand.cards[0]}] [?]"
+        else:
+            # Mostrar todas las cartas
+            cards_str = " ".join([f"[{card}]" for card in hand.cards])
+            return f"{cards_str} = {hand.get_value()}"
+    
+    def should_hit(self) -> bool:
+        """Lógica del crupier: golpea hasta 17 o más"""
+        return self.hands[0].get_value() < 17
+
+class BlackjackGame:
+    """Juego principal de Blackjack"""
+    def __init__(self):
+        self.deck = Deck(num_decks=1)
+        self.players: List[Player] = []
+        self.dealer = Dealer()
+        self.round_num = 0
+    
+    def add_player(self, name: str, initial_money: int = 1000):
+        """Añade un jugador al juego"""
+        player = Player(name, initial_money)
+        self.players.append(player)
+        print(f"✓ {name} se ha unido al juego con ${initial_money}")
+    
+    def clear_screen(self):
+        """Limpia la pantalla"""
+        print("\n" * 2)
+    
+    def print_header(self, text: str):
+        """Imprime un encabezado formateado"""
+        print("\n" + "=" * 60)
+        print(f" {text.center(58)}")
+        print("=" * 60)
+    
+    def print_section(self, text: str):
+        """Imprime una sección formateada"""
+        print(f"\n--- {text} ---")
+    
+    def get_player_action(self, player: Player) -> str:
+        """Obtiene la acción del jugador de forma interactiva"""
+        hand = player.get_current_hand()
+        
+        print(f"\n{player.name}: {hand.display()}")
+        print("\nOpciones disponibles:")
+        print("  [H] Pedir carta (Hit)")
+        print("  [S] Plantarse (Stand)")
+        
+        if len(hand.cards) == 2:
+            if player.money >= hand.bet:
+                print("  [D] Doblar apuesta (Double Down)")
+            if hand.can_split() and player.money >= hand.bet:
+                print("  [P] Dividir (Split)")
+            print("  [R] Rendirse (Surrender)")
+        
+        while True:
+            choice = input("\nElige una opción (H/S/D/P/R): ").strip().upper()
+            
+            if choice == "H":
+                return "hit"
+            elif choice == "S":
+                return "stand"
+            elif choice == "D" and len(hand.cards) == 2 and player.money >= hand.bet:
+                return "double_down"
+            elif choice == "P" and hand.can_split() and player.money >= hand.bet:
+                return "split"
+            elif choice == "R" and len(hand.cards) == 2:
+                return "surrender"
+            else:
+                print("Opción inválida. Intenta de nuevo.")
+    
+    def deal_initial_cards(self):
+        """Reparte 2 cartas a cada jugador y 2 al crupier"""
+        # Primera ronda de cartas
+        for _ in range(2):
+            for player in self.players:
+                player.get_current_hand().add_card(self.deck.deal_card())
+            self.dealer.get_current_hand().add_card(self.deck.deal_card())
+        
+        # Mostrar cartas iniciales
+        self.print_section("Cartas Iniciales")
+        
+        for player in self.players:
+            hand = player.get_current_hand()
+            status = ""
+            if hand.is_blackjack():
+                status = " ¡BLACKJACK!"
+            print(f"{player.name:15} {hand.display()}{status}")
+        
+        print(f"{'Crupier':15} {self.dealer.display_hand(show_hole=False)}")
+    
+    def play_player_turn(self, player: Player):
+        """Turno del jugador"""
+        while True:
+            hand = player.get_current_hand()
+            
+            if hand.is_bust():
+                print(f"¡{player.name} se pasó de 21! BUST!")
+                hand.status = "bust"
+                break
+            
+            if hand.is_blackjack() and len(hand.cards) == 2:
+                print(f"{player.name} tiene Blackjack y se planta automáticamente.")
+                hand.status = "blackjack"
+                break
+            
+            if hand.status == "stand":
+                break
+            
+            action = self.get_player_action(player)
+            
+            if action == "hit":
+                card = self.deck.deal_card()
+                player.add_card_to_current_hand(card)
+                print(f"✓ {player.name} recibe: [{card}]")
+                print(f"  Mano actual: {hand.display()}")
+            
+            elif action == "stand":
+                print(f"✓ {player.name} se planta con {hand.get_value()}")
+                player.stand()
+            
+            elif action == "double_down":
+                card = self.deck.deal_card()
+                player.double_down(card)
+                print(f"✓ {player.name} dobla la apuesta")
+                print(f"  Carta recibida: [{card}]")
+                print(f"  Mano actual: {hand.display()}")
+                print(f"  Nueva apuesta: ${hand.bet}")
+                hand.status = "stand"
+                break
+            
+            elif action == "split":
+                card1 = self.deck.deal_card()
+                card2 = self.deck.deal_card()
+                player.split_hand(card1, card2)
+                print(f"✓ {player.name} divide la mano")
+                print(f"  Mano 1: {player.hands[-2].display()}")
+                print(f"  Mano 2: {player.hands[-1].display()}")
+            
+            elif action == "surrender":
+                if player.surrender():
+                    print(f"✓ {player.name} se rinde")
+                    print(f"  Recupera: ${hand.bet // 2}")
+                    break
+        
+        # Siguiente mano si hay
+        if player.next_hand():
+            print(f"\n{player.name} juega la siguiente mano...")
+            input("Presiona ENTER para continuar...")
+            self.play_player_turn(player)
+    
+    def play_dealer_turn(self):
+        """Turno del crupier"""
+        self.print_section("Turno del Crupier")
+        
+        hand = self.dealer.hands[0]
+        print(f"Crupier revela: {self.dealer.display_hand(show_hole=True)}")
+        
+        while self.dealer.should_hit():
+            card = self.deck.deal_card()
+            hand.add_card(card)
+            print(f"Crupier recibe: [{card}]")
+            print(f"Crupier: {self.dealer.display_hand(show_hole=True)}")
+        
+        if hand.is_bust():
+            print(f"¡Crupier se pasó de 21! BUST!")
+        else:
+            print(f"Crupier se planta con {hand.get_value()}")
+    
+    def determine_winners(self):
+        """Determina los ganadores"""
+        self.print_section("Resultados")
+        
+        dealer_value = self.dealer.hands[0].get_value()
+        dealer_bust = self.dealer.hands[0].is_bust()
+        
+        print(f"Crupier: {self.dealer.display_hand(show_hole=True)}\n")
+        
+        for player in self.players:
+            print(f"{player.name}:")
+            
+            for hand_idx, hand in enumerate(player.hands):
+                if len(player.hands) > 1:
+                    print(f"  Mano {hand_idx + 1}: {hand.display()}")
+                else:
+                    print(f"  {hand.display()}")
+                
+                player_value = hand.get_value()
+                
+                # Jugador se rindió
+                if hand.status == "surrender":
+                    print(f"    → Se rindió. Recupera ${hand.bet // 2}")
+                    continue
+                
+                # Jugador se pasó
+                if hand.is_bust():
+                    print(f"    → PERDISTE (Bust). Pierdes ${hand.bet}")
+                    continue
+                
+                # Crupier se pasó
+                if dealer_bust:
+                    winnings = hand.bet * 2
+                    player.money += winnings
+                    print(f"    → ¡GANASTE! (Crupier Bust). Ganas ${hand.bet}")
+                    continue
+                
+                # Comparar valores
+                if hand.is_blackjack() and len(player.hands[0].cards) == 2:
+                    # Pago 3:2 para blackjack
+                    winnings = int(hand.bet * 2.5)
+                    player.money += winnings
+                    print(f"    → ¡BLACKJACK! Ganas ${hand.bet * 1.5}")
+                elif player_value > dealer_value:
+                    winnings = hand.bet * 2
+                    player.money += winnings
+                    print(f"    → ¡GANASTE! ({player_value} > {dealer_value}). Ganas ${hand.bet}")
+                elif player_value < dealer_value:
+                    print(f"    → PERDISTE ({player_value} < {dealer_value}). Pierdes ${hand.bet}")
+                else:
+                    player.money += hand.bet
+                    print(f"    → EMPATE ({player_value} = {dealer_value}). Recuperas ${hand.bet}")
+            
+            print()
+    
+    def show_standings(self):
+        """Muestra la situación financiera"""
+        self.print_section("Dinero de los Jugadores")
+        
+        for player in self.players:
+            status = "✓ Activo" if player.has_money() else "✗ Sin dinero"
+            print(f"{player.name:15} ${player.money:6} [{status}]")
+    
+    def play_round(self):
+        """Juega una ronda completa"""
+        self.round_num += 1
+        self.print_header(f"RONDA {self.round_num}")
+        
+        # Resetear manos
+        self.dealer.hands = [Hand()]
+        for player in self.players:
+            player.hands = [Hand()]
+            player.current_hand_index = 0
+        
+        # Verificar jugadores con dinero
+        active_players = [p for p in self.players if p.has_money()]
+        if not active_players:
+            print("\n✗ No hay jugadores con dinero para jugar.")
+            return False
+        
+        # Apuestas
+        print("\n--- Apuestas ---\n")
+        for player in active_players:
+            print(f"{player.name} | Dinero disponible: ${player.money}")
+            
+            while True:
+                try:
+                    bet = int(input(f"¿Cuánto apuestas? (máximo ${player.money}): $"))
+                    if bet > 0 and player.place_bet(bet):
+                        print(f"✓ {player.name} apuesta ${bet}\n")
+                        break
+                    else:
+                        print(f"✗ Apuesta inválida. Intenta de nuevo.")
+                except ValueError:
+                    print("✗ Cantidad inválida. Intenta de nuevo.")
+        
+        # Repartir cartas
+        self.deal_initial_cards()
+        
+        # Turnos de jugadores
+        for player in active_players:
+            player.current_hand_index = 0
+            input(f"\nPresiona ENTER para el turno de {player.name}...")
+            self.clear_screen()
+            self.play_player_turn(player)
+        
+        # Turno del crupier
+        input("\nPresiona ENTER para el turno del crupier...")
+        self.clear_screen()
+        self.play_dealer_turn()
+        
+        # Determinar ganadores
+        self.determine_winners()
+        
+        # Mostrar standings
+        self.show_standings()
+        
+        return True
+    
+    def play_game(self, max_rounds: Optional[int] = None):
+        """Juega múltiples rondas"""
+        try:
+            while True:
+                if max_rounds and self.round_num >= max_rounds:
+                    break
+                
+                if not self.play_round():
+                    break
+                
+                # Preguntar si continuar
+                play_again = input("\n¿Jugar otra ronda? (S/N): ").strip().upper()
+                if play_again != "S":
+                    break
+                
+                self.clear_screen()
+        
+        except KeyboardInterrupt:
+            print("\n\n✗ Juego interrumpido.")
+        
+        # Resumen final
+        self.print_header("JUEGO FINALIZADO")
+        self.show_standings()
+        
+        # Determinar ganador
+        if self.players:
+            max_money = max(p.money for p in self.players)
+            winners = [p for p in self.players if p.money == max_money]
+            
+            print("\n--- Ganador(es) ---")
+            for winner in winners:
+                profit = winner.money - 1000  # Asumiendo dinero inicial de 1000
+                print(f"🏆 {winner.name}: ${winner.money} (Ganancia: ${profit})")
+
+def main():
+    """Función principal"""
+    print("=" * 60)
+    print(" BIENVENIDO A BLACKJACK ".center(60))
+    print("=" * 60)
+    
+    # Crear juego
+    game = BlackjackGame()
+    
+    # Obtener número de jugadores
+    while True:
+        try:
+            num_players = int(input("\n¿Cuántos jugadores? (1-4): "))
+            if 1 <= num_players <= 4:
+                break
+            print("✗ Debes ingresar un número entre 1 y 4")
+        except ValueError:
+            print("✗ Entrada inválida")
+    
+    # Añadir jugadores
+    for i in range(num_players):
+        print()
+        name = input(f"Nombre del jugador {i+1}: ").strip()
+        
+        while True:
+            try:
+                money = int(input(f"Dinero inicial para {name}: $"))
+                if money > 0:
+                    game.add_player(name, money)
+                    break
+                print("✗ El dinero debe ser mayor a 0")
+            except ValueError:
+                print("✗ Cantidad inválida")
+    
+    # Jugar
+    game.play_game()
+
+if __name__ == "__main__":
+    main()
